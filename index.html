@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta id="ref-meta" name="referrer" content="origin">
+  <title>Redirect Helper</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; line-height: 1.5; }
+    label { display: block; font-weight: 600; margin-top: 14px; }
+    input, select, button { width: 100%; padding: 10px; margin-top: 6px; box-sizing: border-box; font-size: 15px; }
+    .row { display: flex; gap: 10px; margin-top: 12px; }
+    .row button { width: auto; flex: 1; cursor: pointer; }
+    .preview { margin-top: 20px; padding: 12px; background: #f4f5f7; border-radius: 8px; word-break: break-all; }
+    .note { color: #555; font-size: 13px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <h1>Redirect Helper</h1>
+
+  <label for="target-url">Link đích (URL)</label>
+  <input id="target-url" type="url" placeholder="https://example.com/duong-dan" autocomplete="off">
+
+  <label for="referrer-policy">Chế độ Referrer-Policy (đầu gửi đi)</label>
+  <select id="referrer-policy">
+    <option value="origin" selected>origin (chỉ gửi domain gốc của trang này)</option>
+    <option value="strict-origin-when-cross-origin">strict-origin-when-cross-origin (mặc định trình duyệt)</option>
+    <option value="unsafe-url">unsafe-url (gửi cả đường dẫn đầy đủ)</option>
+    <option value="no-referrer">no-referrer (ẩn hoàn toàn Referer)</option>
+  </select>
+
+  <div class="row">
+    <button id="save-btn" type="button">Lưu &amp; cập nhật link</button>
+    <button id="open-btn" type="button">Mở link đích</button>
+  </div>
+
+  <div class="preview">
+    <div><strong>Link hiện tại:</strong> <span id="current-url">Chưa đặt</span></div>
+    <div><strong>Policy đang áp dụng:</strong> <span id="current-policy">origin</span></div>
+    <div style="margin-top: 8px;">
+      <a id="go-link" href="#" rel="noreferrer">Bấm trực tiếp vào đây để mở</a>
+    </div>
+  </div>
+
+  <p class="note">
+    Lưu ý: giá trị được lưu trong <code>localStorage</code> của trình duyệt bạn đang dùng (không ghi ngược lên GitHub).
+    Với <code>no-referrer</code>, link sẽ tự gắn <code>rel="noreferrer"</code>; với các chế độ khác, link sẽ bỏ <code>noreferrer</code> để trình duyệt gửi <code>Referer</code>.
+  </p>
+
+  <script>
+    const STORAGE_URL_KEY = "rh_target_url";
+    const STORAGE_POLICY_KEY = "rh_referrer_policy";
+
+    const urlInput = document.getElementById("target-url");
+    const policySelect = document.getElementById("referrer-policy");
+    const metaTag = document.getElementById("ref-meta");
+    const goLink = document.getElementById("go-link");
+    const currentUrlEl = document.getElementById("current-url");
+    const currentPolicyEl = document.getElementById("current-policy");
+
+    function normalizeUrl(raw) {
+      const trimmed = (raw || "").trim();
+      if (!trimmed) return "";
+      if (/^https?:\/\//i.test(trimmed)) return trimmed;
+      return "https://" + trimmed;
+    }
+
+    function applyConfig(url, policy) {
+      const validUrl = normalizeUrl(url);
+      const validPolicy = policy || "origin";
+
+      metaTag.setAttribute("content", validPolicy);
+      currentPolicyEl.textContent = validPolicy;
+
+      if (validUrl) {
+        goLink.href = validUrl;
+        currentUrlEl.textContent = validUrl;
+      } else {
+        goLink.href = "#";
+        currentUrlEl.textContent = "Chưa đặt";
+      }
+
+      if (validPolicy === "no-referrer") {
+        goLink.setAttribute("rel", "noreferrer");
+      } else {
+        goLink.removeAttribute("rel");
+      }
+    }
+
+    const savedUrl = localStorage.getItem(STORAGE_URL_KEY) || "";
+    const savedPolicy = localStorage.getItem(STORAGE_POLICY_KEY) || "origin";
+    urlInput.value = savedUrl;
+    policySelect.value = savedPolicy;
+    applyConfig(savedUrl, savedPolicy);
+
+    document.getElementById("save-btn").addEventListener("click", () => {
+      const normalized = normalizeUrl(urlInput.value);
+      const policy = policySelect.value;
+      urlInput.value = normalized;
+      localStorage.setItem(STORAGE_URL_KEY, normalized);
+      localStorage.setItem(STORAGE_POLICY_KEY, policy);
+      applyConfig(normalized, policy);
+    });
+
+    document.getElementById("open-btn").addEventListener("click", () => {
+      const normalized = normalizeUrl(urlInput.value);
+      if (!normalized) {
+        alert("Vui lòng nhập link đích trước.");
+        return;
+      }
+      localStorage.setItem(STORAGE_URL_KEY, normalized);
+      localStorage.setItem(STORAGE_POLICY_KEY, policySelect.value);
+      applyConfig(normalized, policySelect.value);
+      goLink.click();
+    });
+  </script>
+</body>
+</html>
