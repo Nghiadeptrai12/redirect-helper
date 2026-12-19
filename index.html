@@ -6,13 +6,15 @@
   <meta id="ref-meta" name="referrer" content="origin">
   <title>Redirect Helper</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; line-height: 1.5; }
+    body { font-family: system-ui, sans-serif; max-width: 660px; margin: 40px auto; padding: 0 16px; line-height: 1.5; }
     label { display: block; font-weight: 600; margin-top: 14px; }
     input, select, button { width: 100%; padding: 10px; margin-top: 6px; box-sizing: border-box; font-size: 15px; }
     .row { display: flex; gap: 10px; margin-top: 12px; }
     .row button { width: auto; flex: 1; cursor: pointer; }
+    .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; }
+    .check input { width: auto; margin: 0; }
     .preview { margin-top: 20px; padding: 12px; background: #f4f5f7; border-radius: 8px; word-break: break-all; }
-    .note { color: #555; font-size: 13px; margin-top: 16px; }
+    .warn { color: #8a4b08; background: #fff7ed; border: 1px solid #fed7aa; padding: 10px 12px; border-radius: 8px; margin-top: 14px; font-size: 13px; }
   </style>
 </head>
 <body>
@@ -21,96 +23,151 @@
   <label for="target-url">Link đích (URL)</label>
   <input id="target-url" type="url" placeholder="https://example.com/duong-dan" autocomplete="off">
 
-  <label for="referrer-policy">Chế độ Referrer-Policy (đầu gửi đi)</label>
+  <label for="referer-domain">Domain Referer / Nguồn tùy chỉnh (chỉ dùng cho link chia sẻ hoặc tham số)</label>
+  <input id="referer-domain" type="text" placeholder="ví dụ: my-domain.com hoặc https://my-domain.com" autocomplete="off">
+
+  <label class="check">
+    <input id="append-ref-param" type="checkbox">
+    <span>Gắn thêm <code>?ref=&lt;domain&gt;</code> vào link đích (không đổi HTTP Referer)</span>
+  </label>
+
+  <label for="referrer-policy">Chế độ Referrer-Policy thật của trình duyệt</label>
   <select id="referrer-policy">
-    <option value="origin" selected>origin (chỉ gửi domain gốc của trang này)</option>
-    <option value="strict-origin-when-cross-origin">strict-origin-when-cross-origin (mặc định trình duyệt)</option>
-    <option value="unsafe-url">unsafe-url (gửi cả đường dẫn đầy đủ)</option>
-    <option value="no-referrer">no-referrer (ẩn hoàn toàn Referer)</option>
+    <option value="origin" selected>origin (gửi origin thật của trang GitHub Pages này)</option>
+    <option value="strict-origin-when-cross-origin">strict-origin-when-cross-origin</option>
+    <option value="unsafe-url">unsafe-url</option>
+    <option value="no-referrer">no-referrer (ẩn Referer)</option>
   </select>
 
   <div class="row">
-    <button id="save-btn" type="button">Lưu &amp; cập nhật link</button>
+    <button id="save-btn" type="button">Lưu &amp; cập nhật</button>
     <button id="open-btn" type="button">Mở link đích</button>
   </div>
 
   <div class="preview">
-    <div><strong>Link hiện tại:</strong> <span id="current-url">Chưa đặt</span></div>
-    <div><strong>Policy đang áp dụng:</strong> <span id="current-policy">origin</span></div>
+    <div><strong>HTTP Referer thực tế:</strong> <span id="real-referer">https://nghiadeptrai12.github.io/</span></div>
+    <div><strong>Link đích cuối cùng:</strong> <span id="current-url">Chưa đặt</span></div>
+    <div><strong>Link chia sẻ (dùng domain nhập):</strong> <span id="share-url">-</span></div>
     <div style="margin-top: 8px;">
       <a id="go-link" href="#" rel="noreferrer">Bấm trực tiếp vào đây để mở</a>
     </div>
   </div>
 
-  <p class="note">
-    Lưu ý: giá trị được lưu trong <code>localStorage</code> của trình duyệt bạn đang dùng (không ghi ngược lên GitHub).
-    Với <code>no-referrer</code>, link sẽ tự gắn <code>rel="noreferrer"</code>; với các chế độ khác, link sẽ bỏ <code>noreferrer</code> để trình duyệt gửi <code>Referer</code>.
-  </p>
+  <div class="warn">
+    Trình duyệt chặn việc tự đặt <code>Referer</code> sang tên miền khác bằng HTML/JS. Nếu bạn muốn test header <code>Referer</code> tùy ý ở phía client/CLI, cần dùng công cụ ngoài trình duyệt (ví dụ <code>curl -e "https://domain.com" ...</code>).
+  </div>
 
   <script>
-    const STORAGE_URL_KEY = "rh_target_url";
-    const STORAGE_POLICY_KEY = "rh_referrer_policy";
+    const KEY_URL = "rh_target_url";
+    const KEY_DOMAIN = "rh_referer_domain";
+    const KEY_POLICY = "rh_referrer_policy";
+    const KEY_PARAM = "rh_append_ref_param";
+    const ALLOWED = new Set(["origin", "strict-origin-when-cross-origin", "unsafe-url", "no-referrer"]);
 
     const urlInput = document.getElementById("target-url");
+    const domainInput = document.getElementById("referer-domain");
+    const paramCheck = document.getElementById("append-ref-param");
     const policySelect = document.getElementById("referrer-policy");
     const metaTag = document.getElementById("ref-meta");
     const goLink = document.getElementById("go-link");
+    const realRefEl = document.getElementById("real-referer");
     const currentUrlEl = document.getElementById("current-url");
-    const currentPolicyEl = document.getElementById("current-policy");
+    const shareUrlEl = document.getElementById("share-url");
 
     function normalizeUrl(raw) {
-      const trimmed = (raw || "").trim();
-      if (!trimmed) return "";
-      if (/^https?:\/\//i.test(trimmed)) return trimmed;
-      return "https://" + trimmed;
+      const t = (raw || "").trim();
+      if (!t) return "";
+      const candidate = /^https?:\/\//i.test(t) ? t : "https://" + t;
+      try {
+        const u = new URL(candidate);
+        return (u.protocol === "http:" || u.protocol === "https:") ? u.toString() : "";
+      } catch {
+        return "";
+      }
     }
 
-    function applyConfig(url, policy) {
-      const validUrl = normalizeUrl(url);
-      const validPolicy = policy || "origin";
+    function normalizeDomain(raw) {
+      const t = (raw || "").trim();
+      if (!t) return "";
+      const candidate = /^https?:\/\//i.test(t) ? t : "https://" + t;
+      try {
+        return new URL(candidate).host;
+      } catch {
+        return t.replace(/^https?:\/\//i, "").split("/")[0];
+      }
+    }
 
-      metaTag.setAttribute("content", validPolicy);
-      currentPolicyEl.textContent = validPolicy;
+    function buildFinalTarget(rawUrl, domain, attachParam) {
+      const base = normalizeUrl(rawUrl);
+      if (!base) return "";
+      if (!attachParam || !domain) return base;
+      const u = new URL(base);
+      u.searchParams.set("ref", domain);
+      return u.toString();
+    }
 
-      if (validUrl) {
-        goLink.href = validUrl;
-        currentUrlEl.textContent = validUrl;
+    function applyConfig() {
+      const policy = ALLOWED.has(policySelect.value) ? policySelect.value : "origin";
+      const domain = normalizeDomain(domainInput.value);
+      const finalUrl = buildFinalTarget(urlInput.value, domain, paramCheck.checked);
+
+      metaTag.setAttribute("content", policy);
+      policySelect.value = policy;
+
+      if (policy === "no-referrer") {
+        goLink.setAttribute("rel", "noreferrer");
+        realRefEl.textContent = "(không gửi)";
+      } else if (policy === "unsafe-url") {
+        goLink.removeAttribute("rel");
+        realRefEl.textContent = window.location.href;
+      } else {
+        goLink.removeAttribute("rel");
+        realRefEl.textContent = window.location.origin + "/";
+      }
+
+      if (finalUrl) {
+        goLink.href = finalUrl;
+        currentUrlEl.textContent = finalUrl;
       } else {
         goLink.href = "#";
         currentUrlEl.textContent = "Chưa đặt";
       }
 
-      if (validPolicy === "no-referrer") {
-        goLink.setAttribute("rel", "noreferrer");
+      if (finalUrl) {
+        const shareOrigin = domain ? `https://${domain}` : window.location.origin;
+        const share = new URL(window.location.pathname, shareOrigin);
+        share.searchParams.set("url", normalizeUrl(urlInput.value));
+        share.searchParams.set("policy", policy);
+        if (domain) share.searchParams.set("ref_domain", domain);
+        if (paramCheck.checked) share.searchParams.set("ref_param", "1");
+        shareUrlEl.textContent = share.toString();
       } else {
-        goLink.removeAttribute("rel");
+        shareUrlEl.textContent = "-";
       }
     }
 
-    const savedUrl = localStorage.getItem(STORAGE_URL_KEY) || "";
-    const savedPolicy = localStorage.getItem(STORAGE_POLICY_KEY) || "origin";
-    urlInput.value = savedUrl;
-    policySelect.value = savedPolicy;
-    applyConfig(savedUrl, savedPolicy);
+    const p = new URLSearchParams(window.location.search);
+    urlInput.value = p.get("url") || localStorage.getItem(KEY_URL) || "";
+    domainInput.value = p.get("ref_domain") || localStorage.getItem(KEY_DOMAIN) || "";
+    policySelect.value = ALLOWED.has(p.get("policy")) ? p.get("policy") : (localStorage.getItem(KEY_POLICY) || "origin");
+    paramCheck.checked = p.has("ref_param") ? p.get("ref_param") === "1" : (localStorage.getItem(KEY_PARAM) === "1");
+    applyConfig();
 
-    document.getElementById("save-btn").addEventListener("click", () => {
-      const normalized = normalizeUrl(urlInput.value);
-      const policy = policySelect.value;
-      urlInput.value = normalized;
-      localStorage.setItem(STORAGE_URL_KEY, normalized);
-      localStorage.setItem(STORAGE_POLICY_KEY, policy);
-      applyConfig(normalized, policy);
-    });
+    function save() {
+      localStorage.setItem(KEY_URL, urlInput.value.trim());
+      localStorage.setItem(KEY_DOMAIN, normalizeDomain(domainInput.value));
+      localStorage.setItem(KEY_POLICY, policySelect.value);
+      localStorage.setItem(KEY_PARAM, paramCheck.checked ? "1" : "0");
+      applyConfig();
+    }
 
+    document.getElementById("save-btn").addEventListener("click", save);
     document.getElementById("open-btn").addEventListener("click", () => {
-      const normalized = normalizeUrl(urlInput.value);
-      if (!normalized) {
-        alert("Vui lòng nhập link đích trước.");
+      save();
+      if (!goLink.href || goLink.href.endsWith("#")) {
+        alert("Vui lòng nhập link đích hợp lệ.");
         return;
       }
-      localStorage.setItem(STORAGE_URL_KEY, normalized);
-      localStorage.setItem(STORAGE_POLICY_KEY, policySelect.value);
-      applyConfig(normalized, policySelect.value);
       goLink.click();
     });
   </script>
